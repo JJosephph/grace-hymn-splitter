@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import threading
 import time
 from pathlib import Path
@@ -46,22 +47,21 @@ def main() -> None:
     window.events.loaded += api.install_drop_handler
     window.events.closing += _schedule_process_exit
     window.events.closed += _schedule_process_exit
+    # Keep the browser profile while giving each running copy its own origin.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        http_port = listener.getsockname()[1]
+    webview_options = {
+        "debug": False,
+        "http_port": http_port,
+        "private_mode": False,
+        "storage_path": str(
+            Path.home() / "AppData" / "Local" / "GraceHymnSplitter" / "webview"
+        ),
+    }
     try:
-        webview.start(
-            gui="edgechromium",
-            debug=False,
-            private_mode=False,
-            storage_path=str(
-                Path.home() / "AppData" / "Local" / "GraceHymnSplitter" / "webview"
-            ),
-        )
+        webview.start(gui="edgechromium", **webview_options)
     except Exception:
         # Older Windows installations may not have Edge WebView2 available.
         # pywebview can still use its default GUI backend in that case.
-        webview.start(
-            debug=False,
-            private_mode=False,
-            storage_path=str(
-                Path.home() / "AppData" / "Local" / "GraceHymnSplitter" / "webview"
-            ),
-        )
+        webview.start(**webview_options)
