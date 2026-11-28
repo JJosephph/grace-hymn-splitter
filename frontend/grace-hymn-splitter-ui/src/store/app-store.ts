@@ -5,7 +5,14 @@ import { callDesktop, fileUrl } from "@/lib/desktop-api"
 
 export type BoldMode = "none" | "light" | "strong"
 export type LineSpacing = "compact" | "normal" | "relaxed"
+export type ChorusMode = "separate" | "attached"
 export type JobStatus = "idle" | "running" | "completed" | "failed"
+
+type UpdateState = {
+  status: "idle" | "checking" | "available" | "downloading" | "installing" | "failed"
+  progress: number
+  error?: string
+}
 
 export type SelectedImage = {
   name: string
@@ -65,7 +72,10 @@ type AppStore = {
   boldMode: BoldMode
   keepMetadata: boolean
   lineSpacing: LineSpacing
+  chorusMode: ChorusMode
   job: JobState
+  update: UpdateState
+  updateVersion: string
   initialize: () => Promise<void>
   setImage: (image: SelectedImage) => void
   clearImage: () => void
@@ -75,12 +85,15 @@ type AppStore = {
   setBoldMode: (value: BoldMode) => void
   setKeepMetadata: (value: boolean) => void
   setLineSpacing: (value: LineSpacing) => void
+  setChorusMode: (value: ChorusMode) => void
   chooseImage: () => Promise<void>
   chooseOutputRoot: () => Promise<void>
   startBuild: () => Promise<void>
   pollJob: () => Promise<void>
   openPath: (path: string) => Promise<void>
   checkUpdates: () => Promise<void>
+  installUpdate: () => Promise<void>
+  pollUpdate: () => Promise<void>
 }
 
 const initialJob: JobState = {
@@ -121,7 +134,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
   boldMode: "none",
   keepMetadata: true,
   lineSpacing: "normal",
+  chorusMode: "separate",
   job: initialJob,
+  update: { status: "idle", progress: 0 },
+  updateVersion: "",
 
   initialize: async () => {
     const response = await callDesktop<{
@@ -161,6 +177,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       boldMode,
       keepMetadata: settings.keep_metadata_first_page !== false,
       lineSpacing,
+      chorusMode: settings.include_chorus_on_verse_pages === true ? "attached" : "separate",
     })
   },
 
@@ -186,6 +203,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setBoldMode: (value) => set({ boldMode: value }),
   setKeepMetadata: (value) => set({ keepMetadata: value }),
   setLineSpacing: (value) => set({ lineSpacing: value }),
+  setChorusMode: (value) => set({ chorusMode: value }),
 
   chooseImage: async () => {
     const response = await callDesktop<{ path: string; url: string }>(
@@ -230,8 +248,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
       state.outputRoot,
       state.boldMode,
       state.keepMetadata,
-      true,
+      state.chorusMode === "separate",
       state.lineSpacing,
+      state.chorusMode === "attached",
     )
 
     if (!response.ok) {
@@ -275,26 +294,51 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   checkUpdates: async () => {
-    const loading = toast.loading("正在检查更新…")
-    const response = await callDesktop<{
-      current: string
-      latest?: string
-      has_update?: boolean
-      release_url?: string
-    }>("check_updates")
-    toast.dismiss(loading)
-
-    if (!response.ok) {
-      toast.error(response.error || "暂时无法检查更新。")
-      return
-    }
-    if (response.has_update) {
-      toast.success(`发现新版本 v${response.latest}`)
-      if (response.release_url) {
-        await callDesktop("open_url", response.release_url)
+    set({ update: { status: "checking", progress: 0 }, updateVersion: "" })
+    try {
+      const response = await callDesktop<{
+        current: string
+        latest?: string
+        has_update?: boolean
+      }>("check_updates")
+      if (!response.ok) throw new Error(response.error)
+      if (response.has_update && response.latest) {
+        set({
+          update: { status: "available", progress: 0 },
+          updateVersion: response.latest,
+        })
+      } else {
+        set({ update: { status: "idle", progress: 0 } })
+        toast.success(`已是最新版本 v${response.current}`)
       }
-      return
+    } catch (error) {
+      set({ update: { status: "idle", progress: 0 } })
+      toast.error(error instanceof Error && error.message ? error.message : "暂时无法检查更新。")
     }
-    toast.success(`已是最新版本 v${response.current}`)
+  },
+
+  installUpdate: async () => {
+    // Wait for the bridge to accept the request before polling its new state.
+    set({ update: { status: "checking", progress: 0 } })
+    try {
+      const response = await callDesktop("start_update")
+      if (!response.ok) throw new Error(response.error)
+      set({ update: { status: "downloading", progress: 0 } })
+    } catch (error) {
+      set({ update: { status: "available", progress: 0 } })
+      toast.error(error instanceof Error && error.message ? error.message : "无法开始更新。")
+    }
+  },
+
+  pollUpdate: async () => {
+    if (get().update.status !== "downloading") return
+    try {
+      const response = await callDesktop<{ update: UpdateState }>("get_update_state")
+      if (response.ok && get().update.status === "downloading") {
+        set({ update: response.update })
+      }
+    } catch {
+      // The bridge disconnects when the updater closes the window.
+    }
   },
 }))

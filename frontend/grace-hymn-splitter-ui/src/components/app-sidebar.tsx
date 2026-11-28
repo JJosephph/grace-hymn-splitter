@@ -1,4 +1,5 @@
 import {
+  Download,
   FolderOpen,
   Heart,
   RefreshCw,
@@ -10,6 +11,7 @@ import { motion } from "motion/react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
+import { Progress } from "@/components/ui/progress"
 import { Separator } from "@/components/ui/separator"
 import { useAppStore } from "@/store/app-store"
 import { cn } from "@/lib/utils"
@@ -27,6 +29,10 @@ export function AppSidebar() {
   const job = useAppStore((state) => state.job)
   const openPath = useAppStore((state) => state.openPath)
   const checkUpdates = useAppStore((state) => state.checkUpdates)
+  const installUpdate = useAppStore((state) => state.installUpdate)
+  const update = useAppStore((state) => state.update)
+  const updateVersion = useAppStore((state) => state.updateVersion)
+  const updateBusy = ["checking", "downloading", "installing"].includes(update.status)
 
   const activeStep = !image ? 1 : job.status === "idle" ? 2 : 3
 
@@ -120,14 +126,41 @@ export function AppSidebar() {
           </Button>
         </div>
 
+        {updateVersion && (
+          <div className="space-y-2 px-1" aria-live="polite">
+            <p className="text-xs font-medium">新版本 v{updateVersion}</p>
+            {update.status === "downloading" || update.status === "installing" ? (
+              <>
+                <Progress value={update.progress} aria-label="安装包下载进度" />
+                <p className="text-xs text-muted-foreground">
+                  {update.status === "installing" ? "正在安装并重新打开…" : `下载中 ${update.progress}%`}
+                </p>
+              </>
+            ) : (
+              <>
+                {update.error && <p className="break-all text-xs text-destructive">{update.error}</p>}
+                <Button
+                  size="sm"
+                  className="w-full"
+                  disabled={updateBusy || job.status === "running"}
+                  onClick={installUpdate}
+                >
+                  <Download />
+                  {update.status === "failed" ? "重新下载并安装" : "下载并安装"}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
         <Button
           variant="ghost"
           size="sm"
           className="justify-start px-1 text-xs text-muted-foreground"
           onClick={checkUpdates}
+          disabled={updateBusy}
         >
           <RefreshCw />
-          检查更新 · v{bootstrap?.version || "…"}
+          {update.status === "checking" ? "请稍候…" : `检查更新 · v${bootstrap?.version || "…"}`}
         </Button>
       </div>
     </aside>

@@ -48,7 +48,7 @@
 - 支持 3 段、4 段歌词，也支持没有副歌或带副歌的歌谱。
 - 歌词加粗可选：保持原样、轻度加粗、明显加粗。
 - 默认只在第一页保留完整标题元信息。
-- 自动识别副歌并默认单独生成副歌页。
+- 自动识别副歌，可选择副歌单独成页或附在每段之后。
 - 按“编号-诗歌名”自动建立输出目录。
 - 同一首诗歌再次制作时覆盖旧图。
 - 提供检查更新入口，方便后续发布新版本。
@@ -71,7 +71,7 @@
 ### 方式一：下载安装版
 
 1. 打开本项目的 GitHub Releases 页面。
-2. 下载 `GraceHymnSplitter-v0.3.2-setup-win64.exe`。
+2. 下载 `GraceHymnSplitter-v0.3.3-setup-win64.exe`。
 3. 双击安装，按中文向导完成即可。默认安装到当前用户目录，不需要管理员权限；也可以点击“浏览”安装到 D 盘。
 4. 安装完成后启动软件，在窗口里选择歌谱、确认诗歌名和输出目录，然后点击“开始制作”。
 
@@ -113,7 +113,7 @@ py run.py --cli auto samples/665-当转眼仰望耶稣.png --output configs/665-
    - `歌词加粗`：如果原谱歌词已经足够粗，建议保持原样。
    - `行间距`：可选“稍紧凑 / 正常 / 稍稀疏”。如果拆分后觉得歌谱行之间太挤，建议选“正常”或“稍稀疏”。
    - `只保留第一页标题元信息`：默认打开。第一页保留完整标题，后续页只保留段号。
-   - 副歌识别成功后会自动单独成页，不需要额外设置。
+   - 副歌默认单独成页，也可在「副歌排版」选择「每段附副歌」。
 5. 点击“开始制作”，完成后可以在右侧预览，也可以点击“打开输出目录”。
 
 生成文件示例：
@@ -165,22 +165,9 @@ py run.py build configs/新歌谱.json
 
 ## 更新检测
 
-软件侧边栏有“检查更新”入口。
+Windows 安装版可在侧边栏点「检查更新」。发现新版本后，点击「下载并安装」，界面会显示下载进度。校验通过后，软件关闭并由安装器覆盖原安装，随后自动打开新版。原有设置和已导出的图片会保留。
 
-默认更新地址写在 `app_config.json`：
-
-```json
-{
-  "update_url": "https://api.github.com/repos/JJosephph/grace-hymn-splitter/releases/latest",
-  "project_url": "https://github.com/JJosephph/grace-hymn-splitter"
-}
-```
-
-发布到 GitHub Releases 后，上面的地址就是实际更新源。也可以临时通过环境变量覆盖：
-
-```powershell
-$env:HYMN_SPLITTER_UPDATE_URL="https://api.github.com/repos/你的账号/你的仓库/releases/latest"
-```
+应用内更新从 v0.3.3 开始支持。使用更早版本的用户可先运行一次新版安装包。
 
 ## 目录结构
 
@@ -208,7 +195,6 @@ hymn-splitter/
   grace_hymn_splitter.spec  PyInstaller 打包配置
   build_windows.ps1    Windows 安装版构建脚本
   requirements.txt     Python 依赖
-  app_config.json      更新地址配置
   LICENSE             MIT 开源许可
 ```
 
@@ -241,10 +227,10 @@ powershell -ExecutionPolicy Bypass -File build_windows.ps1
 
 构建结果会生成在 `release/` 目录，包含：
 
-- `GraceHymnSplitter-v0.3.2-setup-win64.exe`（推荐下载）
-- `GraceHymnSplitter-v0.3.2-setup-win64.exe.sha256`
+- `GraceHymnSplitter-v0.3.3-setup-win64.exe`（推荐下载）
+- `GraceHymnSplitter-v0.3.3-setup-win64.exe.sha256`
 
-推送形如 `v0.3.2` 的 Git 标签后，GitHub Actions 也会自动构建并上传 Release 附件。
+推送形如 `v0.3.3` 的 Git 标签后，GitHub Actions 也会自动构建并上传 Release 附件。
 
 ## 开源说明
 

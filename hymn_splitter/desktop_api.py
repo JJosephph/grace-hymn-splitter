@@ -4,9 +4,10 @@ import base64
 import io
 import json
 import os
+import shutil
+import tempfile
 import threading
 import time
-import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,13 @@ from .service import (
     build_from_source,
     current_version,
 )
-from .update import check_for_updates
+from .update import (
+    Release,
+    check_for_updates,
+    download_installer,
+    installed_target,
+    launch_installer,
+)
 
 
 def _file_uri(path: str | Path) -> str:
@@ -68,6 +75,8 @@ class DesktopApi:
         self._window: Any = None
         self._lock = threading.RLock()
         self._drop_handler_installed = False
+        self._release: Release | None = None
+        self._update: dict[str, Any] = {"status": "idle", "progress": 0}
         self._job: dict[str, Any] = {
             "status": "idle",
             "message": "等待制作",
@@ -236,10 +245,13 @@ class DesktopApi:
         keep_metadata_first_page: bool = True,
         make_chorus_page: bool = True,
         line_spacing: str = "normal",
+        include_chorus_on_verse_pages: bool | None = None,
     ) -> dict[str, Any]:
         with self._lock:
             if self._job.get("status") == "running":
                 return {"ok": False, "error": "正在制作，请稍等片刻。"}
+            if self._update["status"] in {"downloading", "installing"}:
+                return {"ok": False, "error": "正在更新，请稍等片刻。"}
             self._job = {
                 "status": "running",
                 "message": "正在读取歌谱…",
@@ -261,6 +273,7 @@ class DesktopApi:
                 bool(keep_metadata_first_page),
                 bool(make_chorus_page),
                 line_spacing,
+                include_chorus_on_verse_pages,
             ),
             daemon=True,
         )
@@ -277,6 +290,7 @@ class DesktopApi:
         keep_metadata_first_page: bool,
         make_chorus_page: bool,
         line_spacing: str,
+        include_chorus_on_verse_pages: bool | None,
     ) -> None:
         try:
             self._set_job(message="正在识别乐谱行…", progress=28)
@@ -289,6 +303,7 @@ class DesktopApi:
                 keep_metadata_first_page=keep_metadata_first_page,
                 make_chorus_page=make_chorus_page,
                 line_spacing=line_spacing,
+                include_chorus_on_verse_pages=include_chorus_on_verse_pages,
             )
             previews = [
                 {
@@ -304,16 +319,6 @@ class DesktopApi:
                 if key not in {"config"}
             }
             public_result["previews"] = previews
-            self._append_log(
-                "生成完成",
-                f"共生成 {public_result.get('count', len(previews))} 张分段大图",
-            )
-            self._set_job(
-                status="completed",
-                message=f"制作完成，共 {public_result.get('count', len(previews))} 张图。",
-                progress=100,
-                result=public_result,
-            )
             saved_output_root = output_root or str(Path(public_result["output_dir"]).parent)
             try:
                 output_root_is_custom = (
@@ -329,8 +334,19 @@ class DesktopApi:
                     "bold_mode": bold_mode,
                     "keep_metadata_first_page": keep_metadata_first_page,
                     "make_chorus_page": make_chorus_page,
+                    "include_chorus_on_verse_pages": include_chorus_on_verse_pages,
                     "line_spacing": line_spacing,
                 }
+            )
+            self._append_log(
+                "生成完成",
+                f"共生成 {public_result.get('count', len(previews))} 张分段大图",
+            )
+            self._set_job(
+                status="completed",
+                message=f"制作完成，共 {public_result.get('count', len(previews))} 张图。",
+                progress=100,
+                result=public_result,
             )
         except Exception as error:
             message = str(error)
@@ -357,17 +373,64 @@ class DesktopApi:
         except Exception as error:
             return {"ok": False, "error": str(error)}
 
-    def open_url(self, url: str) -> dict[str, Any]:
-        try:
-            if not (url or "").strip():
-                return {"ok": False, "error": "链接为空。"}
-            webbrowser.open(url)
-            return {"ok": True}
-        except Exception as error:
-            return {"ok": False, "error": str(error)}
-
     def check_updates(self) -> dict[str, Any]:
-        return check_for_updates()
+        with self._lock:
+            if self._update["status"] in {"checking", "downloading", "installing"}:
+                return {"ok": False, "error": "更新正在进行。"}
+            self._update = {"status": "checking", "progress": 0}
+            self._release = None
+        release = None
+        try:
+            response, release = check_for_updates()
+        finally:
+            with self._lock:
+                self._release = release
+                self._update["status"] = "idle"
+        return response
+
+    def start_update(self) -> dict[str, Any]:
+        with self._lock:
+            if self._update["status"] in {"checking", "downloading", "installing"}:
+                return {"ok": False, "error": "更新正在进行。"}
+            if self._job["status"] == "running":
+                return {"ok": False, "error": "请等歌谱制作完成后再更新。"}
+            release = self._release
+            if release is None or self._window is None:
+                return {"ok": False, "error": "请先检查更新。"}
+            try:
+                target, scope = installed_target()
+            except ValueError as error:
+                return {"ok": False, "error": str(error)}
+            self._update = {"status": "downloading", "progress": 0}
+        threading.Thread(
+            target=self._run_update, args=(release, target, scope), daemon=True,
+        ).start()
+        return {"ok": True}
+
+    def get_update_state(self) -> dict[str, Any]:
+        with self._lock:
+            return {"ok": True, "update": dict(self._update)}
+
+    def _run_update(self, release: Release, target: Path, scope: str) -> None:
+        directory = None
+
+        def progress(received: int, total: int) -> None:
+            with self._lock:
+                self._update["progress"] = min(99, received * 100 // total)
+
+        try:
+            directory = Path(tempfile.mkdtemp(prefix="grace-hymn-update-"))
+            installer = download_installer(release, directory, progress)
+            launch_installer(installer, target, scope)
+        except Exception as error:
+            if directory is not None:
+                shutil.rmtree(directory, ignore_errors=True)
+            with self._lock:
+                self._update.update(status="failed", error=f"更新失败：{error}")
+            return
+        with self._lock:
+            self._update.update(status="installing", progress=100)
+        self._window.destroy()
 
     def save_settings(self, values: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -468,6 +531,7 @@ class DesktopApi:
             "bold_mode",
             "keep_metadata_first_page",
             "make_chorus_page",
+            "include_chorus_on_verse_pages",
             "line_spacing",
         }
         for key, value in (values or {}).items():

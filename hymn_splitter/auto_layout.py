@@ -980,9 +980,10 @@ def _split_short_verse_ending(
 
     first_top, first_bottom = rows[0]
     lyric_columns, _ = ink.crop((0, first_top, width, first_bottom)).getprojection()
-    note_columns, _ = ink.crop((0, note_top, width, first_bottom)).getprojection()
+    # A shared system needs a clear cut through the notes and every verse.
+    system_columns, _ = ink.crop((0, note_top, width, rows[-1][1])).getprojection()
     phrase_gaps = _find_runs(
-        [not value for value in lyric_columns], min_ink=1, merge_gap=1,
+        [not value for value in lyric_columns], min_ink=1, merge_gap=0,
     )
     for left, right in phrase_gaps:
         if left < ending or left - ending > lyric_height * 1.5:
@@ -990,7 +991,7 @@ def _split_short_verse_ending(
         if right >= first_right or right - left + 1 < lyric_height * 0.42:
             continue
         clear = _find_runs(
-            [not value for value in note_columns[left : right + 1]], min_ink=1, merge_gap=1,
+            [not value for value in system_columns[left : right + 1]], min_ink=1, merge_gap=0,
         )
         if clear:
             start, end = max(clear, key=lambda run: run[1] - run[0])

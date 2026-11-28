@@ -48,6 +48,8 @@ function StatusPill() {
 export function App() {
   const initialize = useAppStore((state) => state.initialize)
   const pollJob = useAppStore((state) => state.pollJob)
+  const pollUpdate = useAppStore((state) => state.pollUpdate)
+  const updateStatus = useAppStore((state) => state.update.status)
   const image = useAppStore((state) => state.image)
   const job = useAppStore((state) => state.job)
   const outputRoot = useAppStore((state) => state.outputRoot)
@@ -56,11 +58,15 @@ export function App() {
 
   useEffect(() => {
     void initialize()
-    const timer = window.setInterval(() => void pollJob(), 700)
+    const timer = window.setInterval(() => {
+      void pollJob()
+      void pollUpdate()
+    }, 700)
     return () => window.clearInterval(timer)
-  }, [initialize, pollJob])
+  }, [initialize, pollJob, pollUpdate])
 
   const canBuild = Boolean(image && outputRoot.trim()) && job.status !== "running"
+    && updateStatus !== "downloading" && updateStatus !== "installing"
 
   return (
     <TooltipProvider>

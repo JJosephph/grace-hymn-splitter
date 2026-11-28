@@ -1,4 +1,4 @@
-import { Layers3, Rows3, Type } from "lucide-react"
+import { Layers3, Music, Rows3, Type } from "lucide-react"
 
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
@@ -9,6 +9,7 @@ import {
 import {
   useAppStore,
   type BoldMode,
+  type ChorusMode,
   type LineSpacing,
 } from "@/store/app-store"
 
@@ -16,9 +17,11 @@ export function OptionsPanel() {
   const boldMode = useAppStore((state) => state.boldMode)
   const keepMetadata = useAppStore((state) => state.keepMetadata)
   const lineSpacing = useAppStore((state) => state.lineSpacing)
+  const chorusMode = useAppStore((state) => state.chorusMode)
   const setBoldMode = useAppStore((state) => state.setBoldMode)
   const setKeepMetadata = useAppStore((state) => state.setKeepMetadata)
   const setLineSpacing = useAppStore((state) => state.setLineSpacing)
+  const setChorusMode = useAppStore((state) => state.setChorusMode)
 
   return (
     <section className="space-y-4">
@@ -65,6 +68,24 @@ export function OptionsPanel() {
             <ToggleGroupItem value="compact">稍紧凑</ToggleGroupItem>
             <ToggleGroupItem value="normal">正常</ToggleGroupItem>
             <ToggleGroupItem value="relaxed">稍稀疏</ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-4">
+          <div className="flex items-center gap-2.5">
+            <Music className="size-4 text-muted-foreground" />
+            <span className="text-sm font-medium" id="chorus-mode">副歌排版</span>
+          </div>
+          <ToggleGroup
+            aria-labelledby="chorus-mode"
+            type="single"
+            value={chorusMode}
+            onValueChange={(value) => value && setChorusMode(value as ChorusMode)}
+            variant="outline"
+            size="sm"
+          >
+            <ToggleGroupItem value="separate">副歌单独一张</ToggleGroupItem>
+            <ToggleGroupItem value="attached">每段附副歌</ToggleGroupItem>
           </ToggleGroup>
         </div>
 

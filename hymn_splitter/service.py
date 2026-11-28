@@ -139,6 +139,7 @@ def apply_build_options(
     keep_metadata_first_page: bool = True,
     make_chorus_page: bool = True,
     line_spacing: str = "normal",
+    include_chorus_on_verse_pages: bool | None = None,
 ) -> dict[str, Any]:
     config["bold_mode"] = str(bold_mode or "none").strip().lower()
     config["bold_strength"] = {
@@ -161,6 +162,8 @@ def apply_build_options(
     )
     config["options"]["include_chorus_on_verse_pages"] = bool(
         config["options"].get("include_chorus_on_verse_pages", False)
+        if include_chorus_on_verse_pages is None
+        else include_chorus_on_verse_pages
     )
     return config
 
@@ -175,6 +178,7 @@ def build_from_source(
     keep_metadata_first_page: bool = True,
     make_chorus_page: bool = True,
     line_spacing: str = "normal",
+    include_chorus_on_verse_pages: bool | None = None,
 ) -> dict[str, Any]:
     config, layout_mode = prepare_layout(
         source_path,
@@ -188,6 +192,7 @@ def build_from_source(
         keep_metadata_first_page=keep_metadata_first_page,
         make_chorus_page=make_chorus_page,
         line_spacing=line_spacing,
+        include_chorus_on_verse_pages=include_chorus_on_verse_pages,
     )
 
     output_dir = Path(config["_output_dir"])

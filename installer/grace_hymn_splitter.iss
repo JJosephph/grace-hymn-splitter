@@ -9,7 +9,7 @@
 #define MyAppExeName "GraceHymnSplitter.exe"
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.2"
+  #define MyAppVersion "0.3.3"
 #endif
 
 [Setup]
@@ -44,7 +44,7 @@ OutputBaseFilename=GraceHymnSplitter-v{#MyAppVersion}-setup-win64
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=force
+CloseApplications=yes
 RestartApplications=no
 SetupLogging=yes
 UninstallDisplayName={#MyAppName}
@@ -75,23 +75,40 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: IsInAppUpdate
 
 [Code]
+function OpenProcess(Access: LongWord; InheritHandle: Boolean; ProcessId: LongWord): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: LongWord): LongWord;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function UpdateProcessId: Integer;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:UPDATEPID|0}'), 0);
+end;
+
+function IsInAppUpdate: Boolean;
+begin
+  Result := WizardSilent and (UpdateProcessId > 0);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  ResultCode: Integer;
+  ProcessHandle: THandle;
 begin
-  // Older builds could leave the one-file launcher behind after the window closed.
-  // End that process before Restart Manager runs so upgrades do not wait or fail.
-  Exec(
-    ExpandConstant('{sys}\taskkill.exe'),
-    '/IM GraceHymnSplitter.exe /T /F',
-    '',
-    SW_HIDE,
-    ewWaitUntilTerminated,
-    ResultCode
-  );
   Result := '';
+  if not IsInAppUpdate then
+    Exit;
+  ProcessHandle := OpenProcess($00100000, False, UpdateProcessId);
+  if ProcessHandle <> 0 then
+  begin
+    if WaitForSingleObject(ProcessHandle, 20000) <> 0 then
+      Result := '旧版程序仍在退出。请关闭软件后重试更新。';
+    CloseHandle(ProcessHandle);
+  end;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
