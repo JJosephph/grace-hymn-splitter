@@ -3,9 +3,12 @@ from __future__ import annotations
 import re
 from collections import Counter
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 from PIL import Image, ImageOps
+
+from .staff_layout import _binary, _components
 
 
 class AutoLayoutError(ValueError):
@@ -929,6 +932,154 @@ def _partition_verse_groups(
     return main_groups, remaining
 
 
+def _aligned_barlines(boxes: list[list[int]], width: int) -> list[tuple[int, int]]:
+    """Find numbered-score rows with several long, aligned barlines."""
+    groups: list[list[list[int]]] = []
+    for box in sorted(boxes, key=lambda box: box[1]):
+        left, top, right, bottom, area = box
+        bar_height = bottom - top + 1
+        bar_width = right - left + 1
+        if not width * 0.035 <= bar_height <= width * 0.09:
+            continue
+        if bar_width > bar_height * 0.16 or area < bar_width * bar_height * 0.58:
+            continue
+        if groups:
+            reference = groups[-1][0]
+            tolerance = max(3, round(bar_height * 0.10))
+            if abs(top - reference[1]) <= tolerance and abs(bottom - reference[3]) <= tolerance:
+                groups[-1].append(box)
+                continue
+        groups.append([box])
+    return [
+        (min(box[1] for box in group), max(box[3] for box in group))
+        for group in groups
+        if len(group) >= 3
+        and max(box[2] for box in group) - min(box[0] for box in group) >= width * 0.45
+    ]
+
+
+def _split_short_verse_ending(
+    gray: Image.Image,
+    note: list[int],
+    rows: list[list[int]],
+) -> int | None:
+    """Find the space before a chorus printed only alongside the first verse."""
+    _, note_top, width, _ = note
+    lyric_height = rows[0][1] - rows[0][0]
+    ink = gray.point(lambda pixel: 255 if pixel < 185 else 0)
+    bounds = [ink.crop((0, top, width, bottom)).getbbox() for top, bottom in rows]
+    if any(box is None for box in bounds):
+        return None
+    first_right = bounds[0][2]
+    short_rights = [box[2] for box in bounds[1:]]
+    ending = max(short_rights)
+    if not width * 0.12 <= ending <= width * 0.58 or first_right - ending < width * 0.25:
+        return None
+    if ending - min(short_rights) > lyric_height * 0.8:
+        return None
+
+    first_top, first_bottom = rows[0]
+    lyric_columns, _ = ink.crop((0, first_top, width, first_bottom)).getprojection()
+    note_columns, _ = ink.crop((0, note_top, width, first_bottom)).getprojection()
+    phrase_gaps = _find_runs(
+        [not value for value in lyric_columns], min_ink=1, merge_gap=1,
+    )
+    for left, right in phrase_gaps:
+        if left < ending or left - ending > lyric_height * 1.5:
+            continue
+        if right >= first_right or right - left + 1 < lyric_height * 0.42:
+            continue
+        clear = _find_runs(
+            [not value for value in note_columns[left : right + 1]], min_ink=1, merge_gap=1,
+        )
+        if clear:
+            start, end = max(clear, key=lambda run: run[1] - run[0])
+            if end - start >= max(2, round(lyric_height * 0.12)):
+                return left + (start + end) // 2
+    return None
+
+
+def _build_barlined_shared_layout(
+    gray: Image.Image,
+    counts: list[int],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    width, height = gray.size
+    boxes = _components(_binary(gray, 185), width, height)
+    bars = _aligned_barlines(boxes, width)
+    if len(bars) < 4:
+        return None
+    bar_height = median(bottom - top + 1 for top, bottom in bars)
+    if any(not 0.75 <= (bottom - top + 1) / bar_height <= 1.25 for top, bottom in bars):
+        return None
+
+    projection = _find_runs(counts, min_ink=max(3, round(width * 0.004)))
+    note_tops = []
+    for top, _ in bars:
+        run_top = next((start for start, end in projection if start <= top <= end), top)
+        note_tops.append(max(top - round(bar_height * 0.42), run_top))
+    blocks: list[dict[str, Any]] = []
+    for index, (_, bottom) in enumerate(bars):
+        next_top = note_tops[index + 1] if index + 1 < len(bars) else height
+        lyrics = _find_runs(
+            counts[bottom + 1 : next_top],
+            min_ink=max(5, round(width * 0.006)),
+            merge_gap=max(4, round(bar_height * 0.08)),
+        )
+        rows = [
+            [bottom + start - 2, bottom + end + 5]
+            for start, end in lyrics
+            if bar_height * 0.30 <= end - start + 1 <= bar_height * 0.85
+        ]
+        if not rows or rows[0][0] - bottom > bar_height * 0.65:
+            return None
+        rows = [[max(bottom + 1, start), min(next_top, end)] for start, end in rows]
+        blocks.append(
+            {
+                "note_crop": [0, note_tops[index], width, rows[0][0]],
+                "lyric_rows": rows,
+            }
+        )
+
+    verse_count = len(blocks[0]["lyric_rows"])
+    if verse_count < 2:
+        return None
+    repeat_count = 0
+    for block in blocks:
+        if len(block["lyric_rows"]) != verse_count:
+            break
+        repeat_count += 1
+    if repeat_count < 3 or repeat_count == len(blocks):
+        return None
+    if any(len(block["lyric_rows"]) != 1 for block in blocks[repeat_count:]):
+        return None
+
+    shared = blocks[repeat_count - 1]
+    note = shared["note_crop"]
+    rows = shared["lyric_rows"]
+    split_x = _split_short_verse_ending(gray, note, rows)
+    if split_x is None:
+        return None
+    _, note_top, _, note_bottom = note
+    shared["note_crop"] = [0, note_top, split_x, note_bottom]
+    shared["lyric_rows"] = [[0, top, split_x, bottom] for top, bottom in rows]
+    chorus_start = {
+        "note_crop": [split_x, note_top, width, note_bottom],
+        "lyric_rows": [[split_x, rows[0][0], width, rows[0][1]]],
+    }
+    # The full header joins the original first system. On compact pages, hide
+    # any metadata glyphs that straddle that join above the first barlines.
+    first_note_top = note_tops[0]
+    compact_mask = [
+        [max(0, left - 1), first_note_top, min(width, right + 2), bottom + 2]
+        for left, top, right, bottom, _ in boxes
+        if top <= first_note_top - bar_height * 0.10
+        and first_note_top <= bottom < bars[0][0]
+    ]
+    if compact_mask:
+        blocks[0]["compact_note_mask"] = compact_mask
+    return blocks[:repeat_count], [chorus_start, *blocks[repeat_count:]]
+
+
 def _build_auto_config(
     source_path: Path,
     image: Image.Image,
@@ -1204,6 +1355,24 @@ def _build_auto_config(
     if chorus_blocks:
         chorus = {"label": "副歌", "blocks": chorus_blocks}
 
+    return _make_auto_config(
+        source_path, image, systems, verse_labels, chorus, header_bottom,
+        song_number=song_number, song_title=song_title,
+    )
+
+
+def _make_auto_config(
+    source_path: Path,
+    image: Image.Image,
+    systems: list[dict[str, Any]],
+    verse_labels: list[str],
+    chorus: dict[str, Any] | None,
+    header_bottom: int,
+    *,
+    song_number: str,
+    song_title: str,
+) -> dict[str, Any]:
+    width = image.width
     stem = _safe_stem(source_path)
     detected_number, detected_title = _split_title(stem)
     number = (song_number or detected_number).strip()
@@ -1267,6 +1436,8 @@ def _scale_layout(
     for system in config["systems"]:
         system["note_crop"] = scale_box(system["note_crop"])
         system["lyric_rows"] = [scale_box(row) for row in system["lyric_rows"]]
+        if "compact_note_mask" in system:
+            system["compact_note_mask"] = [scale_box(box) for box in system["compact_note_mask"]]
     chorus = config.get("chorus")
     if chorus:
         for block in chorus["blocks"]:
@@ -1292,33 +1463,51 @@ def _run_jianpu_detector(
     song_title: str,
 ) -> dict[str, Any]:
     lyric_gray, note_gray, has_separate_note_layer = _separate_color_layers(analysis)
-    min_ink = max(12, int(analysis.width * 0.012))
-    lyric_raw_runs = _find_runs(_row_counts(lyric_gray), min_ink=min_ink)
-    note_raw_runs = _find_runs(_row_counts(note_gray), min_ink=min_ink)
-    lyric_raw_runs = _split_tall_lyric_runs(
-        lyric_gray,
-        lyric_raw_runs,
-        image_width=analysis.width,
-    )
-    lyric_runs = [
-        _measure_run(lyric_gray, run)
-        for run in lyric_raw_runs
-        if run[1] - run[0] + 1 >= 4
-    ]
-    note_runs = [
-        _measure_run(note_gray, run)
-        for run in note_raw_runs
-        if run[1] - run[0] + 1 >= 4
-    ]
-    config = _build_auto_config(
-        source_path,
-        analysis,
-        lyric_runs,
-        note_runs,
-        separate_note_layer=has_separate_note_layer,
-        song_number=song_number,
-        song_title=song_title,
-    )
+    lyric_counts = _row_counts(lyric_gray)
+    shared = None
+    if not has_separate_note_layer:
+        shared = _build_barlined_shared_layout(lyric_gray, lyric_counts)
+    if shared is not None:
+        systems, chorus_blocks = shared
+        verse_count = len(systems[0]["lyric_rows"])
+        config = _make_auto_config(
+            source_path,
+            analysis,
+            systems,
+            [f"第{index + 1}段" for index in range(verse_count)],
+            {"label": "副歌", "blocks": chorus_blocks},
+            systems[0]["note_crop"][1],
+            song_number=song_number,
+            song_title=song_title,
+        )
+    else:
+        min_ink = max(12, int(analysis.width * 0.012))
+        note_counts = _row_counts(note_gray) if has_separate_note_layer else lyric_counts
+        lyric_raw_runs = _split_tall_lyric_runs(
+            lyric_gray,
+            _find_runs(lyric_counts, min_ink=min_ink),
+            image_width=analysis.width,
+        )
+        note_raw_runs = _find_runs(note_counts, min_ink=min_ink)
+        lyric_runs = [
+            _measure_run(lyric_gray, run)
+            for run in lyric_raw_runs
+            if run[1] - run[0] + 1 >= 4
+        ]
+        note_runs = [
+            _measure_run(note_gray, run)
+            for run in note_raw_runs
+            if run[1] - run[0] + 1 >= 4
+        ]
+        config = _build_auto_config(
+            source_path,
+            analysis,
+            lyric_runs,
+            note_runs,
+            separate_note_layer=has_separate_note_layer,
+            song_number=song_number,
+            song_title=song_title,
+        )
     if analysis is image:
         return config
     config["_analysis_height"] = analysis.height

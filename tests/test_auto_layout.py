@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import unittest
 
+from PIL import Image, ImageDraw
+
 from hymn_splitter.auto_layout import (
+    _build_barlined_shared_layout,
     _build_tail_chorus_blocks,
     _drop_leading_staff_run,
     _partition_verse_groups,
+    _row_counts,
 )
 
 
@@ -102,6 +106,44 @@ class TailChorusTest(unittest.TestCase):
 
         self.assertEqual(len(blocks), 2)
         self.assertEqual(blocks[1]["lyric_rows"], [[1181, 1216]])
+
+
+class BarlinedSharedChorusTest(unittest.TestCase):
+    @staticmethod
+    def _score(*, shared: bool) -> Image.Image:
+        score = Image.new("L", (800, 1180), 255)
+        draw = ImageDraw.Draw(score)
+        for index, note_top in enumerate((140, 355, 570, 785, 1000)):
+            for x in (160, 380, 590, 760):
+                draw.rectangle((x, note_top, x + 2, note_top + 43), fill=0)
+            for x in (85, 205, 290, 425, 550, 660):
+                draw.rectangle((x, note_top + 14, x + 13, note_top + 27), fill=0)
+            for row in range(1 if index == 4 else 4):
+                lyric_top = note_top + 52 + row * 37
+                xs = (45, 100, 155, 205, 290, 365, 425, 520, 600, 680)
+                if shared and index == 3 and row:
+                    xs = xs[:4]
+                for x in xs:
+                    draw.rectangle((x, lyric_top, x + 18, lyric_top + 22), fill=0)
+        return score
+
+    def test_shared_staff_keeps_short_verse_rows_and_both_chorus_phrases(self) -> None:
+        score = self._score(shared=True)
+        result = _build_barlined_shared_layout(score, _row_counts(score))
+
+        self.assertIsNotNone(result)
+        verses, chorus = result
+        self.assertEqual([len(system["lyric_rows"]) for system in verses], [4] * 4)
+        self.assertEqual(len(chorus), 2)
+        split_x = verses[-1]["note_crop"][2]
+        self.assertTrue(223 < split_x < 290)
+        self.assertEqual(chorus[0]["note_crop"][0], split_x)
+        self.assertEqual(chorus[0]["lyric_rows"][0][0], split_x)
+        self.assertGreater(chorus[1]["note_crop"][1], chorus[0]["note_crop"][1])
+
+    def test_ordinary_full_width_verse_system_is_not_cut(self) -> None:
+        score = self._score(shared=False)
+        self.assertIsNone(_build_barlined_shared_layout(score, _row_counts(score)))
 
 
 if __name__ == "__main__":

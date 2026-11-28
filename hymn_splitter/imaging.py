@@ -178,8 +178,16 @@ def _paste_block(
     verse_index: int,
     bold: bool,
     bold_strength: int,
+    *,
+    note_masks: list[list[int]] | None = None,
 ) -> int:
     note_crop = source.crop(tuple(note_crop_box))
+    for left, top, right, bottom in note_masks or ():
+        x, note_y = note_crop_box[:2]
+        note_crop.paste(
+            page.getpixel((page.width - 1, page.height - 1)),
+            (left - x, top - note_y, right - x, bottom - note_y),
+        )
     page.paste(note_crop, (0, y))
     y += note_crop.height
 
@@ -445,6 +453,7 @@ def build_pages(config: dict[str, Any], force_chorus: bool | None = None) -> lis
                 verse_index,
                 bold,
                 bold_strength,
+                note_masks=None if use_full_header else system.get("compact_note_mask"),
             )
 
         if include_chorus and config.get("chorus"):
